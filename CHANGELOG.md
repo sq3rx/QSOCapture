@@ -40,6 +40,7 @@ in plain business language, without going into implementation details.
 ### Audio correctness
 * **MP3 is the default for new installations:** recordings use several times less disk space out of the box. Existing configurations keep their current format, and WAV remains available in Settings.
 * **TCI recordings use the real sample rate:** TCI is capped at 48 kHz; buffers, headers, durations and pre/post-roll all use the streamed rate, so a 96 kHz selection can no longer mis-time recordings.
+* **Transmissions are kept as silence in TCI mode:** ExpertSDR pauses the received audio while the radio transmits, so that part of the recording used to be skipped and QSO clips could contain the wrong moment. Transmissions (and tuning) are now recorded as silence, so recordings and QSO clips keep the real timing.
 * **MP3 fallback is consistent:** if the encoder is unavailable the audio is saved as WAV and the database points to the WAV file, so playback links never break.
 * **Continuous recording stops cleanly,** and the continuous list shows the correct UTC stop time.
 

@@ -661,6 +661,8 @@ def api_status() -> JSONResponse:
             "buffer_filled_sec": round(audio_status.get("buffer_filled_sec", 0.0), 1),
             "buffers": audio_status.get("buffers", []),
             "continuous_paused": bool(audio_status.get("continuous_paused", False)),
+            "tx_active": bool(audio_status.get("tx_active", False)),
+            "silence_filled_sec": audio_status.get("silence_filled_sec", 0.0),
             "cont_queue_fill_pct": audio_status.get("cont_queue_fill_pct", 0.0),
             "cont_queue_dropped": audio_status.get("cont_queue_dropped", 0),
             "error": audio_status.get("error", "") or audio_probe_error,

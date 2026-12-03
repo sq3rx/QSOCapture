@@ -1147,12 +1147,26 @@ class WasapiAudioSource(AudioSource):
 class TCIAudioSource(AudioSource):
     """Capture audio from ExpertSDR via the TCI protocol (WebSocket)."""
 
+    # ExpertSDR pauses the receiver audio stream while the radio transmits.
+    # Silence is written for such pauses so the recording stays on the wall
+    # clock instead of jumping straight over the transmission.
+    GAP_FILL_MIN_SEC = 0.25
+    GAP_FILL_MAX_SEC = 300.0
+    SILENCE_BLOCK_SEC = 0.5
+
     def __init__(self, cfg, label: str = "RX1"):
         super().__init__(cfg, label)
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._connected = False
         self._frames_received = 0
         self._last_log_time = time.monotonic()
+        # TX state reported by the server (TRX/TUNE) per transceiver.
+        self._trx_tx: dict = {}
+        self._trx_tune: dict = {}
+        self._tx_seen = False
+        # Monotonic time of the end of the sample timeline per receiver.
+        self._last_write_ts: dict = {}
+        self._silence_filled = 0
         if cfg.channels >= 2:
             self.rx1_buf = CircularAudioBuffer(self.sample_rate, 1,
                                                max(cfg.pre_roll + cfg.post_roll + 5.0, 30.0))
@@ -1266,6 +1280,16 @@ class TCIAudioSource(AudioSource):
                         logger.info("[%s] TCI audio requested (rx=0, sr=%d)",
                                     self.label, audio_sr)
 
+                    # The server only pushes TX changes, so ask for the
+                    # current state: we may have connected mid-transmission.
+                    for trx in self._rx_map:
+                        await _tci_send(f"TRX:{trx};")
+                        await _tci_send(f"TUNE:{trx};")
+
+                    # Start the sample timeline when audio is actually asked
+                    # for: the READY handshake must not become silence, and a
+                    # reconnect must not pour the whole outage into the buffer.
+                    self._reset_timeline()
                     self._frames_received = 0
                     async for message in ws:
                         if not self._running:
@@ -1303,7 +1327,72 @@ class TCIAudioSource(AudioSource):
             finally:
                 self._connected = False
 
+    def _reset_timeline(self) -> None:
+        """Anchor the sample timeline to 'now' after a (re)connect."""
+        now = time.monotonic()
+        self._trx_tx.clear()
+        self._trx_tune.clear()
+        for rx_index in self._rx_map:
+            self._last_write_ts[rx_index] = now
+
+    def _handle_tci_text(self, message: str) -> None:
+        """Track transmit state from TCI control messages (TRX / TUNE).
+
+        ExpertSDR stops the receiver audio stream while the radio transmits,
+        so without this the recording would jump over every transmission.
+        """
+        for command in message.split(";"):
+            name, sep, args = command.partition(":")
+            if not sep:
+                continue
+            key = name.strip().upper()
+            if key not in ("TRX", "TUNE"):
+                continue
+            parts = [part.strip() for part in args.split(",")]
+            if len(parts) < 2:
+                continue  # a read request ("TRX:0;"), not a state report
+            try:
+                trx = int(parts[0])
+            except ValueError:
+                continue
+            on = parts[1].lower() in ("true", "1")
+            flags = self._trx_tx if key == "TRX" else self._trx_tune
+            if flags.get(trx) == on:
+                continue
+            flags[trx] = on
+            logger.debug("[%s] TCI %s: trx=%d %s", self.label, key, trx,
+                         "TX ON" if on else "TX OFF")
+            if on and key == "TRX" and not self._tx_seen:
+                self._tx_seen = True
+                logger.info("[%s] TCI transmit detected (trx %d); "
+                            "transmissions are recorded as silence",
+                            self.label, trx)
+
+    def _trx_transmitting(self, rx_index: int) -> bool:
+        """True while the transceiver feeding *rx_index* is on air."""
+        return bool(self._trx_tx.get(rx_index) or self._trx_tune.get(rx_index))
+
+    def _write_silence(self, rx_index: int, frames: int) -> None:
+        """Append *frames* of silence to a receiver's buffers and recording."""
+        if frames <= 0:
+            return
+        buf = self._rx_map.get(rx_index, self.buffer)
+        label = self._rx_label_map.get(rx_index, "RX1")
+        block = max(int(self.sample_rate * self.SILENCE_BLOCK_SEC), 1)
+        remaining = frames
+        while remaining > 0:
+            count = min(block, remaining)
+            zeros = np.zeros((count, 1), dtype=np.int16)
+            buf.write(zeros)
+            if self.cfg.continuous_recording and self._running:
+                self._enqueue_cont(label, zeros)
+            remaining -= count
+        self._silence_filled += frames
+
     def _handle_tci_message(self, message) -> None:
+        if isinstance(message, str):
+            self._handle_tci_text(message)
+            return
         if not isinstance(message, (bytes, bytearray)):
             return
         try:
@@ -1364,6 +1453,31 @@ class TCIAudioSource(AudioSource):
 
     def _push_pcm(self, pcm: np.ndarray, rx_index: int = 0) -> None:
         pcm = np.asarray(pcm, dtype=np.int16).reshape(-1, 1)
+        now = time.monotonic()
+        last = self._last_write_ts.get(rx_index)
+        if last is not None:
+            # The block that just arrived covers the newest part of the pause
+            # (servers may deliver several frames in one burst), so only the
+            # remaining time is missing from the sample timeline.
+            missing = (now - last) - pcm.shape[0] / max(self.sample_rate, 1)
+            if missing >= self.GAP_FILL_MIN_SEC:
+                frames = min(int(missing * self.sample_rate),
+                             int(self.GAP_FILL_MAX_SEC * self.sample_rate))
+                if missing > self.GAP_FILL_MAX_SEC:
+                    logger.warning(
+                        "[%s] TCI audio gap %.0f s on rx=%d; recording %.0f s "
+                        "of silence and skipping the rest", self.label, missing,
+                        rx_index, self.GAP_FILL_MAX_SEC)
+                else:
+                    logger.debug("[%s] TCI audio gap %.2f s filled with silence",
+                                 self._rx_label_map.get(rx_index, "RX1"), missing)
+                self._write_silence(rx_index, frames)
+        self._last_write_ts[rx_index] = now
+        if self._trx_transmitting(rx_index):
+            # Some servers keep streaming while transmitting; never record
+            # our own transmission, only silence of the same length.
+            pcm = np.zeros_like(pcm)
+            self._silence_filled += pcm.shape[0]
         buf = self._rx_map.get(rx_index, self.buffer)
         n = pcm.shape[0]
         buf.write(pcm)
@@ -1371,12 +1485,12 @@ class TCIAudioSource(AudioSource):
         if self.cfg.continuous_recording and self._running:
             label = self._rx_label_map.get(rx_index, 'RX1')
             self._enqueue_cont(label, pcm)
-        now = time.monotonic()
-        if now - self._last_log_time >= 5.0:
+        log_now = time.monotonic()
+        if log_now - self._last_log_time >= 5.0:
             secs = self._frames_received / max(self.sample_rate, 1)
             logger.info("[%s] TCI audio flowing (rx=%d): +%d frames (%.1f s buffered total)",
                         self.label, rx_index, n, secs)
-            self._last_log_time = now
+            self._last_log_time = log_now
         else:
             logger.debug("[%s] TCI audio frame (rx=%d): %d samples", self.label, rx_index, n)
 
@@ -1391,6 +1505,9 @@ class TCIAudioSource(AudioSource):
             "continuous_paused": getattr(self, "_continuous_paused", False),
             "cont_queue_fill_pct": round(100.0 * qsize / qmax, 1) if qmax else 0.0,
             "cont_queue_dropped": getattr(self, "_cont_dropped", 0),
+            "tx_active": any(self._trx_transmitting(rx) for rx in self._rx_map),
+            "silence_filled_sec": round(
+                getattr(self, "_silence_filled", 0) / max(self.sample_rate, 1), 1),
             "error": getattr(self, "_last_error", ""),
         }
 

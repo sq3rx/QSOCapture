@@ -162,6 +162,8 @@ Visible only when **Audio mode = tci**.
 
 In TCI mode, SO2R is handled by the TCI protocol – the program automatically requests audio streams for receivers 0 (RX1) and 1 (RX2) when **Channels = 2**. No separate soundcard configuration is needed. The **SO2R mode** setting does not apply in TCI mode.
 
+While the radio transmits, ExpertSDR pauses the received audio. QSOCapture records that period as silence, so recordings and QSO clips keep the real timing instead of jumping over the transmission.
+
 ---
 
 ## 5. SO2R – Dual Receiver Operation
