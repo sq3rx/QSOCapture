@@ -110,3 +110,56 @@ def test_create_audio_source_selects_the_wasapi_backend():
     cfg.audio_mode = "soundcard"
 
     assert isinstance(create_audio_source(cfg, backend="wasapi"), WasapiAudioSource)
+
+
+class _OneShotRecorder:
+    """Fake recorder that returns one block and then stops the source."""
+
+    def __init__(self, source, level: int):
+        self._source = source
+        self._level = level
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def record(self, numframes):
+        self._source._running = False
+        return np.full((numframes, 1), self._level / 32767.0, dtype=np.float32)
+
+
+class _OneShotMic:
+    def __init__(self, source, level: int):
+        self._source = source
+        self._level = level
+
+    def recorder(self, samplerate, channels, blocksize):
+        assert channels == 1
+        return _OneShotRecorder(self._source, self._level)
+
+
+def test_dual_card_mode_captures_two_devices(monkeypatch):
+    source = _source(channels=2, so2r_mode="dual_card")
+    monkeypatch.setitem(sys.modules, "soundcard", types.SimpleNamespace())
+    calls = []
+    monkeypatch.setattr(source, "_capture_loop_dual_card",
+                        lambda: calls.append("dual_card"))
+
+    source._capture_loop()
+
+    assert calls == ["dual_card"]
+
+
+def test_dual_card_stream_writes_only_its_receiver():
+    source = _source(channels=2, so2r_mode="dual_card",
+                     continuous_recording=False)
+    source._running = True
+
+    source._dual_card_stream("RX2", _OneShotMic(source, 200), 1, "DAX RX 2")
+
+    assert source.rx2_buf._filled == source.BLOCKSIZE
+    assert source.rx1_buf._filled == 0
+    assert source._frames_received == source.BLOCKSIZE
+    assert source._last_error == ""

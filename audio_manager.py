@@ -996,6 +996,10 @@ class WasapiAudioSource(AudioSource):
 
     Device values use the same ``"<index>|<name>"`` format as the other
     backends; the index refers to the order used in :meth:`list_devices`.
+
+    In stereo mode (``so2r_mode='stereo'``, channels=2) one stereo stream is
+    opened and its left channel feeds RX1 / right channel RX2. In
+    ``so2r_mode='dual_card'`` two mono streams are opened, one per receiver.
     """
 
     BLOCKSIZE = 2048
@@ -1088,6 +1092,10 @@ class WasapiAudioSource(AudioSource):
             self._running = False
             return
 
+        if self.cfg.channels >= 2 and self.cfg.so2r_mode == "dual_card":
+            self._capture_loop_dual_card()
+            return
+
         try:
             mic, index, name = self._resolve_device("soundcard_device")
         except Exception as exc:
@@ -1127,6 +1135,72 @@ class WasapiAudioSource(AudioSource):
             logger.error("[%s] WASAPI capture error: %s", self.label, e, exc_info=True)
         finally:
             self._mic = None
+            self._running = False
+
+    def _capture_loop_dual_card(self) -> None:
+        """Capture RX1 and RX2 from two separate mono WASAPI devices.
+
+        Each device is drained by its own thread: ``soundcard`` recorders block
+        until the requested block is available, so recording two devices from
+        one loop would make the second device's buffer grow without bound.
+        """
+        try:
+            mic1, index1, name1 = self._resolve_device("soundcard_device")
+            mic2, index2, name2 = self._resolve_device("soundcard_device2")
+        except Exception as exc:
+            self._last_error = describe_exception(exc)
+            logger.error("[%s] WASAPI dual-card device selection failed: %s",
+                         self.label, exc, exc_info=True)
+            self._running = False
+            return
+
+        logger.info(
+            "[%s] WASAPI dual-card capture starting: RX1=%r index=%d "
+            "RX2=%r index=%d %d Hz 1 ch",
+            self.label, name1, index1, name2, index2, self.sample_rate)
+
+        threads = [
+            threading.Thread(target=self._dual_card_stream,
+                             args=("RX1", mic1, index1, name1),
+                             daemon=True, name=f"capture-{self.label}-RX1"),
+            threading.Thread(target=self._dual_card_stream,
+                             args=("RX2", mic2, index2, name2),
+                             daemon=True, name=f"capture-{self.label}-RX2"),
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            while self._running and any(t.is_alive() for t in threads):
+                time.sleep(0.1)
+        finally:
+            self._running = False
+            for thread in threads:
+                thread.join(timeout=2.0)
+
+    def _dual_card_stream(self, rx_label: str, mic, index: int, name: str) -> None:
+        """Record a single mono device into the matching receiver buffer."""
+        buf = self.rx1_buf if rx_label == "RX1" else self.rx2_buf
+        try:
+            with mic.recorder(samplerate=self.sample_rate, channels=1,
+                              blocksize=self.BLOCKSIZE) as recorder:
+                while self._running:
+                    data = recorder.record(numframes=self.BLOCKSIZE)
+                    if data is None or len(data) == 0:
+                        continue
+                    pcm = (np.asarray(data, dtype=np.float32) * 32767.0)
+                    pcm = np.clip(pcm, -32768, 32767).astype(np.int16)
+                    if pcm.ndim == 1:
+                        pcm = pcm.reshape(-1, 1)
+                    else:
+                        pcm = pcm[:, 0:1]
+                    buf.write(pcm)
+                    self._frames_received += pcm.shape[0]
+                    if self.cfg.continuous_recording and self._running:
+                        self._enqueue_cont(rx_label, pcm)
+        except Exception as e:
+            self._last_error = describe_exception(e)
+            logger.error("[%s] WASAPI dual-card capture error on %s (%r): %s",
+                         self.label, rx_label, name, e, exc_info=True)
             self._running = False
 
     def _route_frames(self, pcm, channels: int) -> None:
