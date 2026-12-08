@@ -37,7 +37,7 @@ jobs:
             version=$(date -u +'%Y%m%d.%H%M%S')
             fileversion=$(python -c "from version import APP_VERSION; print(APP_VERSION)" | sed 's/[^0-9.]//g')
           fi
-          [ -n "$fileversion" ] || fileversion="1.0.0"
+          [ -n "$fileversion" ] || fileversion="0.10.0"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "fileversion=$fileversion" >> "$GITHUB_OUTPUT"
 

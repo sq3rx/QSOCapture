@@ -6,7 +6,7 @@
 
 ## Requirements
 
-- Python **3.13** (Windows 7 SP1 / 8.1 / 10 / 11, x64). The 1.0.0 build keeps
+- Python **3.13** (Windows 7 SP1 / 8.1 / 10 / 11, x64). This release keeps
   the same Python/Qt stack that is already validated on Windows 7/8; do not
   upgrade those dependencies without re-testing on those systems.
 - A C compiler (MSVC or MinGW). On Windows with Python 3.13, MSVC is included

@@ -6,14 +6,14 @@
 ; If a version is passed on the command line (e.g. iscc installer.iss /dMyAppVersion=1.2.3),
 ; it overrides the default value below.
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "0.10.0beta"
 #endif
 
 ; Numeric version used for the Windows file properties. Manual builds keep a
 ; date/time in the installer filename, but the EXE metadata must stay a valid
 ; semantic version (otherwise FileVersion is empty and heuristics distrust it).
 #ifndef MyVersionInfoVersion
-  #define MyVersionInfoVersion "1.0.0"
+  #define MyVersionInfoVersion "0.10.0"
 #endif
 
 ; Optional suffix in the output filename to tell builds apart (e.g.

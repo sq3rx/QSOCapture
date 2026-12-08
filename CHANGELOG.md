@@ -3,9 +3,9 @@
 All notable changes to QSOCapture are documented here. This file is written
 in plain business language, without going into implementation details.
 
-## Unreleased
+## Version 0.10.0beta
 
-### Bug fixes
+### 🐛 Bug Fixes
 * **The Windows audio fallback works in the installed build:** the installer was missing a data file that the direct-Windows capture path needs, so it failed with "FileNotFoundError ... mediafoundation.py.h". The file is now bundled, and the build stops if it is ever left out again.
 * **Settings explain TCI vs. soundcard clearly:** with TCI selected, the soundcard device list now says it is only used in Soundcard mode and that switching the audio mode (no restart) is all that is needed. The soundcard section is dimmed, and the device list appears as soon as you switch to Soundcard in the form.
 * **Switching the audio mode in Settings is safe:** changing from TCI to Soundcard now restarts capture through the same protected path as a normal start, so a misbehaving audio driver cannot crash the application while saving settings.
@@ -19,7 +19,7 @@ in plain business language, without going into implementation details.
 * **TCI mode works in the installed build:** selecting the TCI audio source no longer fails with a "missing module" error — the WebSocket support TCI needs is now bundled.
 * **No more flickering options in Settings:** opening the configuration window with TCI selected no longer briefly shows options that do not apply. The correct fields are shown straight away.
 
-### Reliability and contest safety
+### ✨ Improvements and reliability
 * **Dashboard works without internet:** the dashboard remains fully usable when the Tailwind or flatpickr CDN cannot be reached.
 * **Settings are applied atomically:** a rejected setting can no longer leave the application in a half-changed state; a configuration backup is kept.
 * **Saving settings no longer interrupts recording unnecessarily:** only the affected audio or N1MM service is restarted.
@@ -29,15 +29,13 @@ in plain business language, without going into implementation details.
 * **Port conflicts are handled:** a busy dashboard port is replaced automatically, or a clear error is shown.
 * **Audio device selection is stable:** devices are identified by index and name, so two identical soundcards in dual-card SO2R no longer collide; output-only devices are not offered.
 * **N1MM port errors do not stop the application:** a busy UDP port is reported in the status area and the log while recording continues.
-
-### Startup reliability and diagnostics
 * **The application can no longer disappear silently:** startup progress (Python, Qt and Chromium versions, window and server steps) is written to the log *before* the embedded browser initialises, and a native crash leaves a Python stack trace in `QSOCapture_crash.log` for support.
 * **The window appears before audio capture starts:** the main window opens first with a short "Starting QSOCapture" screen, then the local server and audio start - a misbehaving soundcard driver can no longer prevent the window from showing.
 * **Automatic safe mode after a failed start:** if the previous launch never reached the dashboard, QSOCapture starts with software rendering, the browser sandbox off and audio capture disabled, shows a tray notification, and returns to normal on the next successful restart.
 * **Dedicated browser cache folder:** the embedded browser stores its cache in `%LOCALAPPDATA%\QSOCapture\webengine`, so files left behind by a crashed session cannot block the next launch.
 * **Safe mode can be forced when troubleshooting:** set `QSOCAPTURE_SAFE_MODE=1` for software rendering, sandbox off and no audio capture, or `QSOCAPTURE_DISABLE_AUDIO=1` to disable only audio.
 
-### Audio correctness
+### 🎧 Audio correctness
 * **Dual-card SO2R works with the Windows audio fallback:** when PortAudio cannot start and QSOCapture records through Windows audio directly, selecting two separate soundcards now records RX1 and RX2 from their own devices; previously RX2 received a copy of RX1 because the fallback ignored the second device.
 * **MP3 is the default for new installations:** recordings use several times less disk space out of the box. Existing configurations keep their current format, and WAV remains available in Settings.
 * **TCI recordings use the real sample rate:** TCI is capped at 48 kHz; buffers, headers, durations and pre/post-roll all use the streamed rate, so a 96 kHz selection can no longer mis-time recordings.
@@ -45,12 +43,12 @@ in plain business language, without going into implementation details.
 * **MP3 fallback is consistent:** if the encoder is unavailable the audio is saved as WAV and the database points to the WAV file, so playback links never break.
 * **Continuous recording stops cleanly,** and the continuous list shows the correct UTC stop time.
 
-### N1MM and database
+### 📻 N1MM and database
 * **Contact deletion works with both packet layouts** (`id` and `contactid`), and an edit arriving before the delayed audio slice is retried automatically.
 * **Continuous recordings migrated from older versions keep the right time,** including filenames with the newer millisecond suffix.
 * **RX labels are reliable:** files without an RX suffix are shown as RX1.
 
-### Hardening, logging and diagnostics
+### 🛡️ Hardening, logging and diagnostics
 * **Path safety:** audio serving, export and delete operations reject absolute, drive-relative and traversal paths.
 * **UI escaping:** QSO details, log lines, contest names and device names are escaped before rendering.
 * **Quiet, useful TCI reconnect logging:** retries back off from 3 s to 60 s, and the first failure plus at most one reminder per minute is logged, so a long outage no longer floods the log.
@@ -65,8 +63,9 @@ in plain business language, without going into implementation details.
 * **Update checker:** uses the latest GitHub release first and picks the highest semantic version when falling back to tags.
 * **Settings help:** changing the web host or port is clearly marked as requiring an application restart.
 
-### Build and release
-* **Version 1.0.0** is defined in a single place and used by the application, installer and build script.
+### ⚙️ Build and release
+* **Version 0.10.0beta** is defined in a single place and used by the application, installer and build script.
+* **Valid installer metadata and optional code signing:** the installed application now reports a proper Windows file version, and the installer build supports signing through a certificate hook.
 * **Reproducible dependency set:** exact runtime versions are pinned; separate test-requirements and constraints files were added.
 * **CI runs tests on every push and pull request;** tagged builds run tests before creating the installer and release.
 * **Release checksums:** each release includes `SHA256SUMS.txt`.
